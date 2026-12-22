@@ -1,0 +1,129 @@
+import hashlib
+from pathlib import Path
+from typing import Callable
+
+from fastapi.testclient import TestClient
+
+from tests.conftest import register_and_headers
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_lossless_upload_verified_and_organized_by_year_and_category(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    headers = register_and_headers(client, "omar")
+    raw_photo = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 64 + b"\xff\xd9"
+    digest = _sha256(raw_photo)
+
+    res = client.post(
+        "/api/v1/media/upload",
+        headers=headers,
+        files={"file": ("IMG_test.jpg", raw_photo, "image/jpeg")},
+        data={
+            "client_sha256": digest,
+            "category": "طعام",
+            "captured_at": "2026-12-22T14:30:15+00:00",
+            "media_type": "photo",
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["sha256"] == digest
+    assert body["deduplicated"] is False
+    assert body["stored_path"] == "omar/2026/طعام/IMG_20261222_143015.jpg"
+
+    stored_file = tmp_path / "storage" / body["stored_path"]
+    assert stored_file.is_file()
+    assert stored_file.read_bytes() == raw_photo  # Bit-for-bit identical
+
+    # Downloading returns exact original bytes
+    dl = client.get(f"/api/v1/media/{body['media_id']}/file", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content == raw_photo
+
+
+def test_checksum_mismatch_rejected_without_leaving_temp_files(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    headers = register_and_headers(client, "omar")
+    raw_photo = b"sample-photo-bytes-12345"
+    wrong_digest = "0" * 64
+
+    res = client.post(
+        "/api/v1/media/upload",
+        headers=headers,
+        files={"file": ("corrupt.jpg", raw_photo, "image/jpeg")},
+        data={
+            "client_sha256": wrong_digest,
+            "category": "بحر",
+            "captured_at": "2026-08-10T11:00:00Z",
+        },
+    )
+    assert res.status_code == 400
+    cat_dir = tmp_path / "storage" / "omar" / "2026" / "بحر"
+    assert list(cat_dir.glob("*")) == []
+
+
+def test_duplicate_retry_deduplicates_safely(client: TestClient) -> None:
+    headers = register_and_headers(client, "omar")
+    raw_photo = b"unique-high-res-image-payload"
+    digest = _sha256(raw_photo)
+
+    first = client.post(
+        "/api/v1/media/upload",
+        headers=headers,
+        files={"file": ("shot.jpg", raw_photo, "image/jpeg")},
+        data={
+            "client_sha256": digest,
+            "category": "طبيعة",
+            "captured_at": "2026-05-01T09:15:00Z",
+        },
+    )
+    assert first.status_code == 201
+
+    retry = client.post(
+        "/api/v1/media/upload",
+        headers=headers,
+        files={"file": ("shot.jpg", raw_photo, "image/jpeg")},
+        data={
+            "client_sha256": digest,
+            "category": "طبيعة",
+            "captured_at": "2026-05-01T09:15:00Z",
+        },
+    )
+    assert retry.status_code == 200
+    assert retry.json()["deduplicated"] is True
+    assert retry.json()["media_id"] == first.json()["media_id"]
+
+
+def test_optional_date_subfolder_and_family_isolation(
+    app_factory: Callable[..., TestClient],
+) -> None:
+    client = app_factory(include_date_subfolder=True)
+    omar_headers = register_and_headers(client, "omar")
+    sara_headers = register_and_headers(client, "sara")
+
+    photo = b"sunset-over-sea-bytes"
+    digest = _sha256(photo)
+    res = client.post(
+        "/api/v1/media/upload",
+        headers=omar_headers,
+        files={"file": ("sea.jpg", photo, "image/jpeg")},
+        data={
+            "client_sha256": digest,
+            "category": "بحر",
+            "captured_at": "2027-01-03T18:45:00Z",
+        },
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["stored_path"] == "omar/2027/بحر/2027-01-03/IMG_20270103_184500.jpg"
+
+    # Sara cannot see or download Omar's photo
+    assert client.get("/api/v1/media", headers=sara_headers).json() == []
+    assert client.get(f"/api/v1/media/{body['media_id']}/file", headers=sara_headers).status_code == 404
