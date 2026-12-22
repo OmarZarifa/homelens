@@ -8,6 +8,7 @@ from app.database import Database
 from app.models import HealthResponse
 from app.routers.auth import router as auth_router
 from app.routers.categories import router as categories_router
+from app.routers.media import router as media_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,6 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(categories_router)
+    app.include_router(media_router)
 
     return app
 
