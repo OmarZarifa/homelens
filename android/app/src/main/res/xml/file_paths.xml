@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Private app storage for pending uploads, never scanned by Android MediaStore/Gallery -->
+    <files-path
+        name="pending_uploads"
+        path="pending_uploads/" />
+</paths>
