@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HomeLens — معرض السيرفر المنزلي</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--border);
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .container { max-width: 1120px; margin: 24px auto; padding: 0 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px; margin-bottom: 20px;
+    }
+    .auth-box { max-width: 420px; margin: 48px auto; }
+    input, select, button {
+      padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: #0b1220; color: var(--text); font-size: 0.95rem;
+    }
+    button {
+      background: var(--accent); color: #0b1220; border: none; font-weight: 700; cursor: pointer;
+    }
+    button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .chip {
+      padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border);
+      background: #0b1220; color: var(--text); cursor: pointer; font-size: 0.9rem;
+    }
+    .chip.active { background: var(--accent); color: #0b1220; border-color: var(--accent); font-weight: 700; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .photo-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; display: flex; flex-direction: column;
+    }
+    .photo-card img { width: 100%; height: 210px; object-fit: cover; background: #0b1220; }
+    .photo-meta { padding: 10px 12px; font-size: 0.82rem; color: var(--muted); }
+    .photo-meta strong { color: var(--text); display: block; margin-bottom: 4px; }
+    .error { color: var(--danger); font-size: 0.9rem; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>HomeLens</h1>
+    <div id="userBar" class="row hidden">
+      <span id="userLabel"></span>
+      <button class="secondary" onclick="logout()">تسجيل الخروج</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="authSection" class="card auth-box">
+      <h2 style="margin-top:0">تسجيل الدخول للسيرفر المنزلي</h2>
+      <div class="stack">
+        <input id="username" placeholder="اسم المستخدم (مثل omar)" autocomplete="username" />
+        <input id="password" type="password" placeholder="كلمة المرور" autocomplete="current-password" />
+        <button onclick="login()">دخول</button>
+        <div id="authError" class="error"></div>
+      </div>
+    </section>
+
+    <section id="gallerySection" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div class="row">
+            <label for="yearSelect">السنة:</label>
+            <select id="yearSelect" onchange="loadMedia()"></select>
+          </div>
+          <div class="row">
+            <input id="newCategory" placeholder="تصنيف جديد..." />
+            <button onclick="addCategory()">+ إضافة تصنيف</button>
+          </div>
+        </div>
+        <div id="categoryChips" class="chips"></div>
+      </div>
+
+      <div id="mediaGrid" class="grid"></div>
+      <p id="emptyState" class="hidden" style="text-align:center;color:var(--muted);margin-top:32px">
+        لا توجد صور في هذا القسم بعد.
+      </p>
+    </section>
+  </main>
+
+  <script>
+    let token = localStorage.getItem("homelens_token") || "";
+    let selectedCategory = "";
+
+    async function api(path, options = {}) {
+      const headers = Object.assign({}, options.headers || {});
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const res = await fetch(path, Object.assign({}, options, { headers }));
+      if (res.status === 401) { logout(); throw new Error("Unauthorized"); }
+      return res;
+    }
+
+    async function login() {
+      const err = document.getElementById("authError");
+      err.textContent = "";
+      const username = document.getElementById("username").value.trim();
+      const password = document.getElementById("password").value;
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        err.textContent = data.detail || "فشل تسجيل الدخول";
+        return;
+      }
+      const data = await res.json();
+      token = data.access_token;
+      localStorage.setItem("homelens_token", token);
+      await initGallery();
+    }
+
+    function logout() {
+      token = "";
+      localStorage.removeItem("homelens_token");
+      document.getElementById("authSection").classList.remove("hidden");
+      document.getElementById("gallerySection").classList.add("hidden");
+      document.getElementById("userBar").classList.add("hidden");
+    }
+
+    async function initGallery() {
+      const meRes = await api("/api/v1/auth/me");
+      if (!meRes.ok) return logout();
+      const me = await meRes.json();
+      document.getElementById("userLabel").textContent = `${me.display_name} (${me.username})`;
+      document.getElementById("authSection").classList.add("hidden");
+      document.getElementById("gallerySection").classList.remove("hidden");
+      document.getElementById("userBar").classList.remove("hidden");
+      await Promise.all([loadYears(), loadCategories()]);
+      await loadMedia();
+    }
+
+    async function loadYears() {
+      const res = await api("/api/v1/media/years");
+      const years = await res.json();
+      const sel = document.getElementById("yearSelect");
+      sel.innerHTML = `<option value="">كل السنوات</option>` +
+        years.map(y => `<option value="${y}">${y}</option>`).join("");
+    }
+
+    async function loadCategories() {
+      const res = await api("/api/v1/categories");
+      const cats = await res.json();
+      const container = document.getElementById("categoryChips");
+      const items = [{ name: "", label: "الكل" }, ...cats.map(c => ({ name: c.name, label: c.name }))];
+      container.innerHTML = "";
+      items.forEach(item => {
+        const btn = document.createElement("button");
+        btn.className = "chip" + (selectedCategory === item.name ? " active" : "");
+        btn.textContent = item.label;
+        btn.onclick = () => { selectedCategory = item.name; loadCategories(); loadMedia(); };
+        container.appendChild(btn);
+      });
+    }
+
+    async function addCategory() {
+      const input = document.getElementById("newCategory");
+      const name = input.value.trim();
+      if (!name) return;
+      const res = await api("/api/v1/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (res.ok) {
+        input.value = "";
+        await loadCategories();
+      }
+    }
+
+    async function loadMedia() {
+      const year = document.getElementById("yearSelect").value;
+      const params = new URLSearchParams();
+      if (year) params.set("year", year);
+      if (selectedCategory) params.set("category", selectedCategory);
+      const res = await api(`/api/v1/media?${params.toString()}`);
+      const items = await res.json();
+      const grid = document.getElementById("mediaGrid");
+      const empty = document.getElementById("emptyState");
+      grid.innerHTML = "";
+      if (!items.length) {
+        empty.classList.remove("hidden");
+        return;
+      }
+      empty.classList.add("hidden");
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.className = "photo-card";
+        const img = document.createElement("img");
+        img.alt = item.original_filename;
+        const blobRes = await api(`/api/v1/media/${item.id}/file`);
+        const blob = await blobRes.blob();
+        img.src = URL.createObjectURL(blob);
+        const meta = document.createElement("div");
+        meta.className = "photo-meta";
+        const sizeMb = (item.file_size / (1024 * 1024)).toFixed(2);
+        meta.innerHTML = `<strong>${item.category} · ${item.year}</strong>
+          <div>${item.stored_path}</div>
+          <div>${sizeMb} MB</div>`;
+        card.appendChild(img);
+        card.appendChild(meta);
+        grid.appendChild(card);
+      }
+    }
+
+    if (token) initGallery();
+  </script>
+</body>
+</html>
