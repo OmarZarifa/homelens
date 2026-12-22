@@ -6,6 +6,7 @@ from app import __version__
 from app.config import Settings, get_settings
 from app.database import Database
 from app.models import HealthResponse
+from app.routers.auth import router as auth_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -37,6 +38,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             version=__version__,
             timestamp=datetime.now(timezone.utc),
         )
+
+    app.include_router(auth_router)
 
     return app
 
