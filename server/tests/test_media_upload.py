@@ -227,9 +227,11 @@ def test_video_upload_and_query_token_streaming(client: TestClient) -> None:
     assert body["sha256"] == _sha256(video_bytes)
     assert body["stored_path"] == "omar/2026/طبيعة/VID_20261223_180000.mp4"
 
-    # Streaming via ?token= works without Authorization header for <video> and VideoView
+    # Streaming via ?token= works without Authorization header for <video> and Android players
     stream = client.get(f"/api/v1/media/{body['media_id']}/file?token={token}")
     assert stream.status_code == 200
+    assert stream.headers.get("content-type", "").startswith("video/mp4")
+    assert stream.headers.get("content-disposition", "").startswith("inline")
     assert stream.content == video_bytes
 
     # Filter by media_type=video returns only the video

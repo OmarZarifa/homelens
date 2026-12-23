@@ -222,7 +222,27 @@ def download_media_file(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media item not found.")
 
     disk_path = safe_resolve_stored_file(settings, str(row["stored_path"]))
-    return FileResponse(path=disk_path, filename=disk_path.name)
+    mime_map = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".heic": "image/heif",
+        ".heif": "image/heif",
+        ".dng": "image/x-adobe-dng",
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".mkv": "video/x-matroska",
+        ".webm": "video/webm",
+        ".3gp": "video/3gpp",
+    }
+    media_mime = mime_map.get(disk_path.suffix.lower())
+    return FileResponse(
+        path=disk_path,
+        media_type=media_mime,
+        filename=disk_path.name,
+        content_disposition_type="inline",
+    )
 
 
 @router.patch("/{media_id}", response_model=MediaItemOut)
