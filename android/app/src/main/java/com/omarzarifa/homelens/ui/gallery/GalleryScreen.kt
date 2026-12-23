@@ -1,7 +1,10 @@
 package com.omarzarifa.homelens.ui.gallery
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.LruCache
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -23,14 +27,15 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -55,11 +60,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.omarzarifa.homelens.camera.PixelCameraSyncManager
+import com.omarzarifa.homelens.data.local.AppPreferences
 import com.omarzarifa.homelens.data.remote.MediaItemDto
 import com.omarzarifa.homelens.data.repository.HomeLensRepository
 import kotlinx.coroutines.launch
@@ -67,8 +75,10 @@ import java.util.Locale
 
 @Composable
 fun GalleryScreen(repository: HomeLensRepository) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val categories by repository.categoriesFlow.collectAsState(initial = emptyList())
+    val prefs by repository.appPreferencesFlow.collectAsState(initial = AppPreferences())
 
     // In-memory thumbnail cache only — photos are never saved to phone storage.
     val thumbCache = remember { LruCache<Int, Bitmap>(48) }
@@ -79,8 +89,18 @@ fun GalleryScreen(repository: HomeLensRepository) {
     var mediaItems by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<MediaItemDto?>(null) }
     var deleteTarget by remember { mutableStateOf<MediaItemDto?>(null) }
+    var pendingImportUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+
+    val importPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            pendingImportUris = uris
+        }
+    }
 
     fun refresh() {
         scope.launch {
@@ -108,7 +128,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "معرض السيرفر (أونلاين)",
                     style = MaterialTheme.typography.titleLarge,
@@ -120,9 +140,32 @@ fun GalleryScreen(repository: HomeLensRepository) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = { refresh() }) {
-                Icon(Icons.Default.Refresh, contentDescription = "تحديث")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { importPickerLauncher.launch(arrayOf("image/*")) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AddPhotoAlternate,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text("إضافة", style = MaterialTheme.typography.labelLarge)
+                }
+                IconButton(onClick = { refresh() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "تحديث")
+                }
             }
+        }
+
+        statusMessage?.let { msg ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = msg,
+                color = MaterialTheme.colorScheme.secondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -241,6 +284,67 @@ fun GalleryScreen(repository: HomeLensRepository) {
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    if (pendingImportUris.isNotEmpty()) {
+        val urisToImport = pendingImportUris
+        val catNames = categories.map { it.name }.ifEmpty { listOf("عام") }
+        var chosenCategory by remember(urisToImport) {
+            mutableStateOf(selectedCategory ?: prefs.selectedCategory.ifBlank { "عام" })
+        }
+        AlertDialog(
+            onDismissRequest = { pendingImportUris = emptyList() },
+            title = { Text("رفع ${urisToImport.size} صورة إلى السيرفر") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "اختر التصنيف الذي تريد حفظ الصور بداخله:",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(catNames, key = { it }) { name ->
+                            FilterChip(
+                                selected = chosenCategory == name,
+                                onClick = { chosenCategory = name },
+                                label = { Text(name) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "تبقى الملفات الأصلية محفوظة على جهازك بدون حذف.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingImportUris = emptyList()
+                        scope.launch {
+                            val count = PixelCameraSyncManager.importMediaUris(
+                                context = context,
+                                uris = urisToImport,
+                                category = chosenCategory,
+                            )
+                            statusMessage = if (count > 0) {
+                                "تمت إضافة $count صورة لطابور الرفع إلى «$chosenCategory»."
+                            } else {
+                                "تعذر قراءة الصور المختارة."
+                            }
+                            refresh()
+                        }
+                    },
+                ) {
+                    Text("رفع الآن")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportUris = emptyList() }) {
+                    Text("إلغاء")
+                }
             },
         )
     }
