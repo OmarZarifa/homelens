@@ -1,0 +1,451 @@
+package com.omarzarifa.homelens.ui.gallery
+
+import android.graphics.Bitmap
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.omarzarifa.homelens.data.remote.MediaItemDto
+import com.omarzarifa.homelens.data.repository.HomeLensRepository
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+@Composable
+fun GalleryScreen(repository: HomeLensRepository) {
+    val scope = rememberCoroutineScope()
+    val categories by repository.categoriesFlow.collectAsState(initial = emptyList())
+
+    // In-memory thumbnail cache only — photos are never saved to phone storage.
+    val thumbCache = remember { LruCache<Int, Bitmap>(48) }
+
+    var years by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var selectedYear by remember { mutableStateOf<Int?>(null) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var mediaItems by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var previewItem by remember { mutableStateOf<MediaItemDto?>(null) }
+
+    fun refresh() {
+        scope.launch {
+            loading = true
+            errorMessage = null
+            repository.listServerYears().onSuccess { years = it }
+            repository.listServerMedia(year = selectedYear, category = selectedCategory)
+                .onSuccess { mediaItems = it }
+                .onFailure { errorMessage = it.localizedMessage ?: "تعذر الاتصال بالسيرفر" }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(selectedYear, selectedCategory) {
+        refresh()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = "معرض السيرفر (أونلاين)",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "تصفّح بدون تنزيل الصور على ذاكرة الهاتف",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = { refresh() }) {
+                Icon(Icons.Default.Refresh, contentDescription = "تحديث")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (years.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 4.dp),
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedYear == null,
+                        onClick = { selectedYear = null },
+                        label = { Text("كل السنوات") },
+                    )
+                }
+                items(years, key = { it }) { yr ->
+                    FilterChip(
+                        selected = selectedYear == yr,
+                        onClick = { selectedYear = yr },
+                        label = { Text(yr.toString()) },
+                    )
+                }
+            }
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
+            item {
+                FilterChip(
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null },
+                    label = { Text("كل التصنيفات") },
+                )
+            }
+            items(categories, key = { it.name }) { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat.name,
+                    onClick = { selectedCategory = cat.name },
+                    label = { Text(cat.name) },
+                )
+            }
+        }
+
+        errorMessage?.let { err ->
+            Text(
+                text = err,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+
+        when {
+            loading && mediaItems.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            mediaItems.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "لا توجد صور على السيرفر في هذا القسم بعد.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            else -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(mediaItems, key = { it.id }) { item ->
+                        RemotePhotoTile(
+                            item = item,
+                            repository = repository,
+                            thumbCache = thumbCache,
+                            onClick = { previewItem = item },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    previewItem?.let { item ->
+        RemotePhotoPreviewDialog(
+            item = item,
+            repository = repository,
+            categoryNames = categories.map { it.name },
+            onDismiss = { previewItem = null },
+            onDeleted = {
+                thumbCache.remove(item.id)
+                previewItem = null
+                refresh()
+            },
+            onMoved = { updated ->
+                previewItem = updated
+                refresh()
+            },
+        )
+    }
+}
+
+@Composable
+private fun RemotePhotoTile(
+    item: MediaItemDto,
+    repository: HomeLensRepository,
+    thumbCache: LruCache<Int, Bitmap>,
+    onClick: () -> Unit,
+) {
+    var bitmap by remember(item.id) { mutableStateOf(thumbCache.get(item.id)) }
+
+    LaunchedEffect(item.id) {
+        if (bitmap == null) {
+            val loaded = repository.fetchRemoteBitmap(item.id, maxDimensionPx = 420)
+            if (loaded != null) {
+                thumbCache.put(item.id, loaded)
+                bitmap = loaded
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF1E293B))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        val current = bitmap
+        if (current != null) {
+            Image(
+                bitmap = current.asImageBitmap(),
+                contentDescription = item.originalFilename,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(22.dp))
+        }
+
+        Surface(
+            color = Color.Black.copy(alpha = 0.55f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+        ) {
+            Text(
+                text = item.category,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemotePhotoPreviewDialog(
+    item: MediaItemDto,
+    repository: HomeLensRepository,
+    categoryNames: List<String>,
+    onDismiss: () -> Unit,
+    onDeleted: () -> Unit,
+    onMoved: (MediaItemDto) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var bitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
+    var loading by remember(item.id) { mutableStateOf(true) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showMoveDialog by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val sizeMb = String.format(Locale.US, "%.2f MB", item.fileSize / (1024.0 * 1024.0))
+
+    LaunchedEffect(item.id) {
+        loading = true
+        bitmap = repository.fetchRemoteBitmap(item.id, maxDimensionPx = 1600)
+        loading = false
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = Color(0xFF0F172A),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color.White)
+                    }
+                    Text(
+                        text = "${item.category} · ${item.year}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(1.dp))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        loading -> CircularProgressIndicator()
+                        bitmap != null -> Image(
+                            bitmap = bitmap!!.asImageBitmap(),
+                            contentDescription = item.originalFilename,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        else -> Text("تعذر تحميل معاينة الصورة", color = Color.LightGray)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "${item.storedPath}  ($sizeMb)",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    actionError?.let {
+                        Text(text = it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { showMoveDialog = true },
+                        ) {
+                            Icon(Icons.Default.DriveFileMove, contentDescription = null)
+                            Spacer(modifier = Modifier.padding(2.dp))
+                            Text("نقل لتصنيف")
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            onClick = { showDeleteConfirm = true },
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null)
+                            Spacer(modifier = Modifier.padding(2.dp))
+                            Text("حذف من السيرفر")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("حذف الصورة من السيرفر") },
+            text = { Text("هل تريد حذف «${item.originalFilename}» نهائياً من السيرفر؟") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    scope.launch {
+                        repository.deleteServerMedia(item.id)
+                            .onSuccess { onDeleted() }
+                            .onFailure { actionError = it.localizedMessage }
+                    }
+                }) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    if (showMoveDialog) {
+        AlertDialog(
+            onDismissRequest = { showMoveDialog = false },
+            title = { Text("نقل الصورة إلى تصنيف") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    categoryNames.forEach { catName ->
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                showMoveDialog = false
+                                scope.launch {
+                                    repository.moveServerMediaCategory(item.id, catName)
+                                        .onSuccess { onMoved(it) }
+                                        .onFailure { actionError = it.localizedMessage }
+                                }
+                            },
+                        ) {
+                            Text(catName)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMoveDialog = false }) { Text("إغلاق") }
+            },
+        )
+    }
+}

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -34,6 +35,7 @@ import com.omarzarifa.homelens.data.repository.HomeLensRepository
 import com.omarzarifa.homelens.ui.auth.AuthScreen
 import com.omarzarifa.homelens.ui.camera.CameraScreen
 import com.omarzarifa.homelens.ui.categories.CategoriesScreen
+import com.omarzarifa.homelens.ui.gallery.GalleryScreen
 import com.omarzarifa.homelens.ui.queue.QueueScreen
 import com.omarzarifa.homelens.ui.settings.SettingsScreen
 import com.omarzarifa.homelens.ui.theme.HomeLensTheme
@@ -41,6 +43,7 @@ import com.omarzarifa.homelens.worker.UploadScheduler
 
 private enum class HomeTab(val label: String) {
     CAMERA("الكاميرا"),
+    GALLERY("المعرض"),
     QUEUE("الطابور"),
     CATEGORIES("التصنيفات"),
     SETTINGS("الإعدادات"),
@@ -97,6 +100,12 @@ private fun HomeLensRoot(repository: HomeLensRepository) {
                     label = { Text(HomeTab.CAMERA.label) },
                 )
                 NavigationBarItem(
+                    selected = currentTab == HomeTab.GALLERY,
+                    onClick = { currentTab = HomeTab.GALLERY },
+                    icon = { Icon(Icons.Default.PhotoLibrary, contentDescription = HomeTab.GALLERY.label) },
+                    label = { Text(HomeTab.GALLERY.label) },
+                )
+                NavigationBarItem(
                     selected = currentTab == HomeTab.QUEUE,
                     onClick = { currentTab = HomeTab.QUEUE },
                     icon = {
@@ -134,6 +143,7 @@ private fun HomeLensRoot(repository: HomeLensRepository) {
                     pendingCount = pendingCount,
                     onOpenQueue = { currentTab = HomeTab.QUEUE },
                 )
+                HomeTab.GALLERY -> GalleryScreen(repository = repository)
                 HomeTab.QUEUE -> QueueScreen(repository = repository)
                 HomeTab.CATEGORIES -> CategoriesScreen(repository = repository)
                 HomeTab.SETTINGS -> SettingsScreen(repository = repository, session = session)

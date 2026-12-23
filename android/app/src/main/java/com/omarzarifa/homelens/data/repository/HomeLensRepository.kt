@@ -1,6 +1,8 @@
 package com.omarzarifa.homelens.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import com.omarzarifa.homelens.data.local.AppPreferences
 import com.omarzarifa.homelens.data.local.CategoryEntity
 import com.omarzarifa.homelens.data.local.HomeLensDatabase
@@ -11,6 +13,8 @@ import com.omarzarifa.homelens.data.local.UserSession
 import com.omarzarifa.homelens.data.remote.ApiClientFactory
 import com.omarzarifa.homelens.data.remote.CategoryCreateDto
 import com.omarzarifa.homelens.data.remote.LoginRequestDto
+import com.omarzarifa.homelens.data.remote.MediaItemDto
+import com.omarzarifa.homelens.data.remote.MediaUpdateDto
 import com.omarzarifa.homelens.data.remote.RegisterRequestDto
 import com.omarzarifa.homelens.util.FileHashUtil
 import kotlinx.coroutines.Dispatchers
@@ -297,6 +301,86 @@ class HomeLensRepository(context: Context) {
             val msg = ex.localizedMessage ?: "تعذر الاتصال بالسيرفر المنزلي"
             uploadDao.markFailed(item.id, msg)
             UploadOutcome.RetryableError(msg)
+        }
+    }
+
+    suspend fun listServerYears(): Result<List<Int>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = preferences.getSession()
+            if (!session.isLoggedIn) error("غير مسجل الدخول")
+            val api = ApiClientFactory.create(session.serverUrl, session.authToken)
+            val res = api.listYears()
+            if (!res.isSuccessful || res.body() == null) {
+                error("تعذر جلب السنوات (${res.code()})")
+            }
+            res.body()!!
+        }
+    }
+
+    suspend fun listServerMedia(
+        year: Int? = null,
+        category: String? = null,
+    ): Result<List<MediaItemDto>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = preferences.getSession()
+            if (!session.isLoggedIn) error("غير مسجل الدخول")
+            val api = ApiClientFactory.create(session.serverUrl, session.authToken)
+            val res = api.listMedia(year = year, category = category?.ifBlank { null })
+            if (!res.isSuccessful || res.body() == null) {
+                error("تعذر جلب صور السيرفر (${res.code()})")
+            }
+            res.body()!!
+        }
+    }
+
+    suspend fun fetchRemoteBitmap(
+        mediaId: Int,
+        maxDimensionPx: Int = 512,
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val session = preferences.getSession()
+        if (!session.isLoggedIn) return@withContext null
+        runCatching {
+            val api = ApiClientFactory.create(session.serverUrl, session.authToken)
+            val res = api.downloadMediaFile(mediaId)
+            if (!res.isSuccessful) return@runCatching null
+            val bytes = res.body()?.bytes() ?: return@runCatching null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sampleSize = 1
+            val longest = maxOf(bounds.outWidth, bounds.outHeight)
+            while (longest / sampleSize > maxDimensionPx) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        }.getOrNull()
+    }
+
+    suspend fun moveServerMediaCategory(
+        mediaId: Int,
+        newCategory: String,
+    ): Result<MediaItemDto> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = preferences.getSession()
+            if (!session.isLoggedIn) error("غير مسجل الدخول")
+            val api = ApiClientFactory.create(session.serverUrl, session.authToken)
+            val res = api.updateMediaCategory(mediaId, MediaUpdateDto(category = newCategory.trim()))
+            if (!res.isSuccessful || res.body() == null) {
+                error(parseErrorMessage(res.errorBody()?.string(), "فشل نقل الصورة (${res.code()})"))
+            }
+            res.body()!!
+        }
+    }
+
+    suspend fun deleteServerMedia(mediaId: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = preferences.getSession()
+            if (!session.isLoggedIn) error("غير مسجل الدخول")
+            val api = ApiClientFactory.create(session.serverUrl, session.authToken)
+            val res = api.deleteMediaItem(mediaId)
+            if (!res.isSuccessful) {
+                error(parseErrorMessage(res.errorBody()?.string(), "فشل حذف الصورة (${res.code()})"))
+            }
         }
     }
 

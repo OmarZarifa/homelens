@@ -56,3 +56,20 @@ data class MediaUploadResponseDto(
     @SerializedName("media_type") val mediaType: String,
     @SerializedName("captured_at") val capturedAt: String,
 )
+
+data class MediaItemDto(
+    val id: Int,
+    val category: String,
+    @SerializedName("media_type") val mediaType: String,
+    @SerializedName("original_filename") val originalFilename: String,
+    @SerializedName("stored_path") val storedPath: String,
+    val sha256: String,
+    @SerializedName("file_size") val fileSize: Long,
+    @SerializedName("captured_at") val capturedAt: String,
+    @SerializedName("uploaded_at") val uploadedAt: String,
+    val year: Int,
+)
+
+data class MediaUpdateDto(
+    val category: String,
+)
