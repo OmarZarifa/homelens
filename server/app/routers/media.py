@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/v1/media", tags=["media"])
 async def upload_media(
     response: Response,
     file: UploadFile = File(...),
-    client_sha256: str = Form(...),
+    client_sha256: str | None = Form(None),
     category: str = Form("عام"),
     captured_at: str | None = Form(None),
     media_type: str = Form("photo"),
@@ -41,7 +41,7 @@ async def upload_media(
             detail="media_type must be 'photo' or 'video'.",
         )
 
-    expected_sha256 = validate_sha256_hex(client_sha256)
+    expected_sha256 = validate_sha256_hex(client_sha256) if (client_sha256 and client_sha256.strip()) else None
     safe_category = sanitize_category_name(category)
     captured_dt = parse_captured_at(captured_at)
     username = str(current_user["username"])
@@ -50,7 +50,7 @@ async def upload_media(
     target_dir = resolve_target_directory(settings, username, safe_category, captured_dt)
     saved_temp = await stream_to_temp_and_hash(file, target_dir, settings, media_type)
 
-    if saved_temp.sha256 != expected_sha256:
+    if expected_sha256 is not None and saved_temp.sha256 != expected_sha256:
         saved_temp.temp_path.unlink(missing_ok=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

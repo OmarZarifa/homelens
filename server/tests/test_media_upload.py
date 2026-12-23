@@ -204,3 +204,36 @@ def test_manually_deleted_disk_file_is_pruned_from_list(
     stored_file.unlink()
     assert client.get("/api/v1/media", headers=headers).json() == []
 
+
+def test_video_upload_and_query_token_streaming(client: TestClient) -> None:
+    headers = register_and_headers(client, "omar")
+    token = headers["Authorization"].removeprefix("Bearer ").strip()
+    video_bytes = b"\x00\x00\x00\x18ftypmp42" + b"video-payload-bytes" * 32
+
+    # Web upload without client_sha256 calculates SHA-256 server-side and saves under VID_
+    upload = client.post(
+        "/api/v1/media/upload",
+        headers=headers,
+        files={"file": ("clip.mp4", video_bytes, "video/mp4")},
+        data={
+            "category": "طبيعة",
+            "captured_at": "2026-12-23T18:00:00Z",
+            "media_type": "video",
+        },
+    )
+    assert upload.status_code == 201, upload.text
+    body = upload.json()
+    assert body["media_type"] == "video"
+    assert body["sha256"] == _sha256(video_bytes)
+    assert body["stored_path"] == "omar/2026/طبيعة/VID_20261223_180000.mp4"
+
+    # Streaming via ?token= works without Authorization header for <video> and VideoView
+    stream = client.get(f"/api/v1/media/{body['media_id']}/file?token={token}")
+    assert stream.status_code == 200
+    assert stream.content == video_bytes
+
+    # Filter by media_type=video returns only the video
+    videos = client.get("/api/v1/media?media_type=video", headers=headers).json()
+    assert len(videos) == 1
+    assert videos[0]["id"] == body["media_id"]
+
