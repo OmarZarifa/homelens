@@ -9,7 +9,7 @@ from app.auth import get_current_user
 from app.config import Settings
 from app.database import Database
 from app.deps import get_app_settings, get_db
-from app.models import MediaItemOut, MediaUploadResponse
+from app.models import MediaItemOut, MediaUpdateRequest, MediaUploadResponse
 from app.routers.categories import sanitize_category_name
 from app.storage import (
     parse_captured_at,
@@ -210,3 +210,116 @@ def download_media_file(
 
     disk_path = safe_resolve_stored_file(settings, str(row["stored_path"]))
     return FileResponse(path=disk_path, filename=disk_path.name)
+
+
+@router.patch("/{media_id}", response_model=MediaItemOut)
+def update_media_category(
+    media_id: int,
+    body: MediaUpdateRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> MediaItemOut:
+    safe_category = sanitize_category_name(body.category)
+    user_id = int(current_user["id"])
+    username = str(current_user["username"])
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with db.session() as conn:
+        row = conn.execute(
+            """
+            SELECT id, category, media_type, original_filename, stored_path,
+                   sha256, file_size, captured_at, uploaded_at, year
+            FROM media_items
+            WHERE id = ? AND user_id = ?
+            """,
+            (media_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media item not found.")
+
+        old_category = str(row["category"])
+        old_rel_path = str(row["stored_path"])
+        new_rel_path = old_rel_path
+
+        if safe_category != old_category:
+            captured_dt = parse_captured_at(str(row["captured_at"]))
+            old_disk_path = safe_resolve_stored_file(settings, old_rel_path)
+            target_dir = resolve_target_directory(settings, username, safe_category, captured_dt)
+            destination = target_dir / old_disk_path.name
+            counter = 1
+            while destination.exists():
+                destination = target_dir / f"{old_disk_path.stem}_{counter}{old_disk_path.suffix}"
+                counter += 1
+            os.replace(old_disk_path, destination)
+            new_rel_path = destination.relative_to(settings.storage_dir.resolve()).as_posix()
+
+            # Clean up empty old directory if it has no remaining files.
+            old_parent = old_disk_path.parent
+            try:
+                if old_parent != settings.storage_dir.resolve() and not any(old_parent.iterdir()):
+                    old_parent.rmdir()
+            except OSError:
+                pass
+
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO categories (user_id, name, sort_order, created_at)
+                VALUES (
+                    ?,
+                    ?,
+                    (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories WHERE user_id = ?),
+                    ?
+                )
+                """,
+                (user_id, safe_category, user_id, now_iso),
+            )
+            conn.execute(
+                "UPDATE media_items SET category = ?, stored_path = ? WHERE id = ? AND user_id = ?",
+                (safe_category, new_rel_path, media_id, user_id),
+            )
+
+        updated = conn.execute(
+            """
+            SELECT id, category, media_type, original_filename, stored_path,
+                   sha256, file_size, captured_at, uploaded_at, year
+            FROM media_items
+            WHERE id = ? AND user_id = ?
+            """,
+            (media_id, user_id),
+        ).fetchone()
+
+    return MediaItemOut(**dict(updated))
+
+
+@router.delete("/{media_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_media_item(
+    media_id: int,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> Response:
+    user_id = int(current_user["id"])
+    with db.session() as conn:
+        row = conn.execute(
+            "SELECT stored_path FROM media_items WHERE id = ? AND user_id = ?",
+            (media_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media item not found.")
+
+        stored_path = str(row["stored_path"])
+        conn.execute("DELETE FROM media_items WHERE id = ? AND user_id = ?", (media_id, user_id))
+
+    base = settings.storage_dir.resolve()
+    candidate = (base / stored_path).resolve()
+    if base in candidate.parents and candidate.is_file():
+        candidate.unlink(missing_ok=True)
+        parent = candidate.parent
+        try:
+            if parent != base and not any(parent.iterdir()):
+                parent.rmdir()
+        except OSError:
+            pass
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

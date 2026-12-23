@@ -65,6 +65,10 @@ class MediaItemOut(BaseModel):
     year: int
 
 
+class MediaUpdateRequest(BaseModel):
+    category: str = Field(..., min_length=1, max_length=48)
+
+
 class HealthResponse(BaseModel):
     status: str = "ok"
     service: str = "homelens-server"

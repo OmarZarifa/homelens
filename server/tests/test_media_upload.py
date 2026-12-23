@@ -127,3 +127,55 @@ def test_optional_date_subfolder_and_family_isolation(
     # Sara cannot see or download Omar's photo
     assert client.get("/api/v1/media", headers=sara_headers).json() == []
     assert client.get(f"/api/v1/media/{body['media_id']}/file", headers=sara_headers).status_code == 404
+
+
+def test_move_category_and_delete_media(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    omar_headers = register_and_headers(client, "omar")
+    sara_headers = register_and_headers(client, "sara")
+
+    photo = b"photo-to-move-and-delete"
+    digest = _sha256(photo)
+    upload = client.post(
+        "/api/v1/media/upload",
+        headers=omar_headers,
+        files={"file": ("move_me.jpg", photo, "image/jpeg")},
+        data={
+            "client_sha256": digest,
+            "category": "عام",
+            "captured_at": "2026-12-23T12:00:00Z",
+        },
+    )
+    assert upload.status_code == 201
+    media_id = upload.json()["media_id"]
+    old_path = tmp_path / "storage" / upload.json()["stored_path"]
+    assert old_path.is_file()
+
+    # Sara cannot move or delete Omar's photo
+    assert (
+        client.patch(f"/api/v1/media/{media_id}", headers=sara_headers, json={"category": "طعام"}).status_code
+        == 404
+    )
+    assert client.delete(f"/api/v1/media/{media_id}", headers=sara_headers).status_code == 404
+
+    # Omar moves photo to another category
+    moved = client.patch(
+        f"/api/v1/media/{media_id}",
+        headers=omar_headers,
+        json={"category": "طعام"},
+    )
+    assert moved.status_code == 200
+    assert moved.json()["category"] == "طعام"
+    new_path = tmp_path / "storage" / moved.json()["stored_path"]
+    assert new_path.is_file()
+    assert new_path.read_bytes() == photo
+    assert not old_path.exists()
+
+    # Omar deletes photo from server and disk
+    deleted = client.delete(f"/api/v1/media/{media_id}", headers=omar_headers)
+    assert deleted.status_code == 204
+    assert not new_path.exists()
+    assert client.get("/api/v1/media", headers=omar_headers).json() == []
+
