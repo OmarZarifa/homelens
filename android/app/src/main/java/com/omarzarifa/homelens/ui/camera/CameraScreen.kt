@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.omarzarifa.homelens.camera.CameraCapabilities
 import com.omarzarifa.homelens.camera.CameraXCaptureController
 import com.omarzarifa.homelens.camera.PhotoStorageManager
+import com.omarzarifa.homelens.camera.PixelCameraSyncManager
 import com.omarzarifa.homelens.data.local.AppPreferences
 import com.omarzarifa.homelens.data.repository.HomeLensRepository
 import com.omarzarifa.homelens.worker.UploadScheduler
@@ -192,6 +193,10 @@ fun CameraScreen(
     }
 
     fun launchSystemCamera() {
+        if (prefs.pixelAutoSyncEnabled) {
+            PixelCameraSyncManager.openStockCameraApp(context)
+            return
+        }
         val file = storageManager.createCaptureFile()
         systemCaptureFile = file
         val uri = storageManager.createFileProviderUri(file)
