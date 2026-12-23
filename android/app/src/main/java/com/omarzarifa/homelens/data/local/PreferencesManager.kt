@@ -3,7 +3,6 @@ package com.omarzarifa.homelens.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -27,8 +26,6 @@ data class AppPreferences(
     val wifiOnly: Boolean = false,
     val useSystemCamera: Boolean = false,
     val maximizeQuality: Boolean = true,
-    val pixelAutoSyncEnabled: Boolean = false,
-    val lastSyncedCameraTimestampSec: Long = 0L,
 )
 
 class PreferencesManager(private val context: Context) {
@@ -42,8 +39,6 @@ class PreferencesManager(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val USE_SYSTEM_CAMERA = booleanPreferencesKey("use_system_camera")
         val MAXIMIZE_QUALITY = booleanPreferencesKey("maximize_quality")
-        val PIXEL_AUTO_SYNC_ENABLED = booleanPreferencesKey("pixel_auto_sync_enabled")
-        val LAST_SYNCED_CAMERA_TS = longPreferencesKey("last_synced_camera_ts")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -62,8 +57,6 @@ class PreferencesManager(private val context: Context) {
             wifiOnly = prefs[Keys.WIFI_ONLY] ?: false,
             useSystemCamera = prefs[Keys.USE_SYSTEM_CAMERA] ?: false,
             maximizeQuality = prefs[Keys.MAXIMIZE_QUALITY] ?: true,
-            pixelAutoSyncEnabled = prefs[Keys.PIXEL_AUTO_SYNC_ENABLED] ?: false,
-            lastSyncedCameraTimestampSec = prefs[Keys.LAST_SYNCED_CAMERA_TS] ?: 0L,
         )
     }
 
@@ -104,19 +97,6 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setMaximizeQuality(enabled: Boolean) {
         context.dataStore.edit { it[Keys.MAXIMIZE_QUALITY] = enabled }
-    }
-
-    suspend fun setPixelAutoSyncEnabled(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.PIXEL_AUTO_SYNC_ENABLED] = enabled
-            if (enabled && (prefs[Keys.LAST_SYNCED_CAMERA_TS] ?: 0L) == 0L) {
-                prefs[Keys.LAST_SYNCED_CAMERA_TS] = System.currentTimeMillis() / 1000L
-            }
-        }
-    }
-
-    suspend fun setLastSyncedCameraTimestampSec(timestampSec: Long) {
-        context.dataStore.edit { it[Keys.LAST_SYNCED_CAMERA_TS] = timestampSec }
     }
 
     companion object {

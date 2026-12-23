@@ -21,20 +21,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.omarzarifa.homelens.camera.PixelCameraSyncManager
 import com.omarzarifa.homelens.data.local.AppPreferences
 import com.omarzarifa.homelens.data.local.UserSession
 import com.omarzarifa.homelens.data.repository.HomeLensRepository
@@ -46,7 +40,6 @@ import com.omarzarifa.homelens.ui.queue.QueueScreen
 import com.omarzarifa.homelens.ui.settings.SettingsScreen
 import com.omarzarifa.homelens.ui.theme.HomeLensTheme
 import com.omarzarifa.homelens.worker.UploadScheduler
-import kotlinx.coroutines.launch
 
 private enum class HomeTab(val label: String) {
     CAMERA("الكاميرا"),
@@ -74,8 +67,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HomeLensRoot(repository: HomeLensRepository) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
     val session by repository.sessionFlow.collectAsState(initial = UserSession())
     val prefs by repository.appPreferencesFlow.collectAsState(initial = AppPreferences())
     val pendingCount by repository.pendingCountFlow.collectAsState(initial = 0)
@@ -83,21 +74,8 @@ private fun HomeLensRoot(repository: HomeLensRepository) {
 
     LaunchedEffect(session.isLoggedIn) {
         if (session.isLoggedIn) {
-            PixelCameraSyncManager.scanAndEnqueueNewPhotos(context, repository)
             UploadScheduler.enqueueImmediate(context, prefs.wifiOnly)
         }
-    }
-
-    DisposableEffect(lifecycleOwner, session.isLoggedIn) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && session.isLoggedIn) {
-                scope.launch {
-                    PixelCameraSyncManager.scanAndEnqueueNewPhotos(context, repository)
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     if (!session.isLoggedIn) {

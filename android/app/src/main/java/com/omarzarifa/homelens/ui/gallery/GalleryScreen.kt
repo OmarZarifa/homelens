@@ -66,10 +66,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.omarzarifa.homelens.camera.PixelCameraSyncManager
 import com.omarzarifa.homelens.data.local.AppPreferences
 import com.omarzarifa.homelens.data.remote.MediaItemDto
 import com.omarzarifa.homelens.data.repository.HomeLensRepository
+import com.omarzarifa.homelens.util.MediaImportHelper
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -324,7 +324,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
                     onClick = {
                         pendingImportUris = emptyList()
                         scope.launch {
-                            val count = PixelCameraSyncManager.importMediaUris(
+                            val count = MediaImportHelper.importMediaUris(
                                 context = context,
                                 uris = urisToImport,
                                 category = chosenCategory,
