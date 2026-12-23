@@ -72,6 +72,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
     implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("androidx.camera:camera-extensions:$cameraXVersion")
+    implementation("androidx.camera:camera-video:$cameraXVersion")
 
     // Room local queue database
     val roomVersion = "2.6.1"

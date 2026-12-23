@@ -3,6 +3,8 @@ package com.omarzarifa.homelens.ui.gallery
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.LruCache
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -23,16 +25,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.omarzarifa.homelens.data.local.AppPreferences
@@ -80,7 +86,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
     val categories by repository.categoriesFlow.collectAsState(initial = emptyList())
     val prefs by repository.appPreferencesFlow.collectAsState(initial = AppPreferences())
 
-    // In-memory thumbnail cache only — photos are never saved to phone storage.
+    // In-memory thumbnail cache only — media files are never saved to phone storage.
     val thumbCache = remember { LruCache<Int, Bitmap>(48) }
 
     var years by remember { mutableStateOf<List<Int>>(emptyList()) }
@@ -90,7 +96,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
-    var previewItem by remember { mutableStateOf<MediaItemDto?>(null) }
+    var previewStartIndex by remember { mutableStateOf<Int?>(null) }
     var deleteTarget by remember { mutableStateOf<MediaItemDto?>(null) }
     var pendingImportUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
@@ -135,14 +141,14 @@ fun GalleryScreen(repository: HomeLensRepository) {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "تصفّح بدون تنزيل الصور على ذاكرة الهاتف",
+                    text = "صور وفيديو بدون تنزيل على ذاكرة الهاتف",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
-                    onClick = { importPickerLauncher.launch(arrayOf("image/*")) },
+                    onClick = { importPickerLauncher.launch(arrayOf("image/*", "video/*")) },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Icon(
@@ -230,7 +236,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
             mediaItems.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "لا توجد صور على السيرفر في هذا القسم بعد.",
+                        text = "لا توجد صور أو فيديوهات على السيرفر في هذا القسم بعد.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -242,12 +248,12 @@ fun GalleryScreen(repository: HomeLensRepository) {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(mediaItems, key = { it.id }) { item ->
-                        RemotePhotoTile(
+                    itemsIndexed(mediaItems, key = { _, it -> it.id }) { index, item ->
+                        RemoteMediaTile(
                             item = item,
                             repository = repository,
                             thumbCache = thumbCache,
-                            onClick = { previewItem = item },
+                            onClick = { previewStartIndex = index },
                             onRequestDelete = { deleteTarget = item },
                         )
                     }
@@ -259,7 +265,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
     deleteTarget?.let { item ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("حذف الصورة من السيرفر") },
+            title = { Text("حذف الملف من السيرفر") },
             text = { Text("هل تريد حذف «${item.originalFilename}» نهائياً من السيرفر؟") },
             confirmButton = {
                 TextButton(onClick = {
@@ -274,7 +280,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
                                 errorMessage = if (err.message?.contains("405") == true) {
                                     "حدّث مجلد السيرفر (server/app) على الكمبيوتر لتفعيل الحذف من التطبيق."
                                 } else {
-                                    err.localizedMessage ?: "فشل حذف الصورة"
+                                    err.localizedMessage ?: "فشل حذف الملف"
                                 }
                             }
                     }
@@ -296,11 +302,11 @@ fun GalleryScreen(repository: HomeLensRepository) {
         }
         AlertDialog(
             onDismissRequest = { pendingImportUris = emptyList() },
-            title = { Text("رفع ${urisToImport.size} صورة إلى السيرفر") },
+            title = { Text("رفع ${urisToImport.size} ملف (صور/فيديو) إلى السيرفر") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "اختر التصنيف الذي تريد حفظ الصور بداخله:",
+                        text = "اختر التصنيف الذي تريد حفظ الملفات بداخله:",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -330,9 +336,9 @@ fun GalleryScreen(repository: HomeLensRepository) {
                                 category = chosenCategory,
                             )
                             statusMessage = if (count > 0) {
-                                "تمت إضافة $count صورة لطابور الرفع إلى «$chosenCategory»."
+                                "تمت إضافة $count ملف لطابور الرفع إلى «$chosenCategory»."
                             } else {
-                                "تعذر قراءة الصور المختارة."
+                                "تعذر قراءة الملفات المختارة."
                             }
                             refresh()
                         }
@@ -349,19 +355,27 @@ fun GalleryScreen(repository: HomeLensRepository) {
         )
     }
 
-    previewItem?.let { item ->
-        RemotePhotoPreviewDialog(
-            item = item,
+    val startIdx = previewStartIndex
+    if (startIdx != null && mediaItems.isNotEmpty()) {
+        RemoteMediaPagerDialog(
+            items = mediaItems,
+            initialIndex = startIdx.coerceIn(0, mediaItems.lastIndex),
             repository = repository,
             categoryNames = categories.map { it.name },
-            onDismiss = { previewItem = null },
-            onDeleted = {
-                thumbCache.remove(item.id)
-                previewItem = null
+            onDismiss = { previewStartIndex = null },
+            onItemDeleted = { deletedId ->
+                thumbCache.remove(deletedId)
+                val updatedList = mediaItems.filterNot { it.id == deletedId }
+                mediaItems = updatedList
+                if (updatedList.isEmpty()) {
+                    previewStartIndex = null
+                } else {
+                    previewStartIndex = (previewStartIndex ?: 0).coerceIn(0, updatedList.lastIndex)
+                }
                 refresh()
             },
-            onMoved = { updated ->
-                previewItem = updated
+            onItemMoved = { updated ->
+                mediaItems = mediaItems.map { if (it.id == updated.id) updated else it }
                 refresh()
             },
         )
@@ -369,18 +383,19 @@ fun GalleryScreen(repository: HomeLensRepository) {
 }
 
 @Composable
-private fun RemotePhotoTile(
+private fun RemoteMediaTile(
     item: MediaItemDto,
     repository: HomeLensRepository,
     thumbCache: LruCache<Int, Bitmap>,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
-    var bitmap by remember(item.id) { mutableStateOf(thumbCache.get(item.id)) }
+    val isVideo = item.mediaType == "video"
+    var bitmap by remember(item.id) { mutableStateOf(if (isVideo) null else thumbCache.get(item.id)) }
     var failedToLoad by remember(item.id) { mutableStateOf(false) }
 
     LaunchedEffect(item.id) {
-        if (bitmap == null) {
+        if (!isVideo && bitmap == null) {
             failedToLoad = false
             val loaded = repository.fetchRemoteBitmap(item.id, maxDimensionPx = 420)
             if (loaded != null) {
@@ -402,6 +417,22 @@ private fun RemotePhotoTile(
     ) {
         val current = bitmap
         when {
+            isVideo -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayCircleOutline,
+                    contentDescription = "فيديو",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp),
+                )
+                Text(
+                    text = "فيديو",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
             current != null -> Image(
                 bitmap = current.asImageBitmap(),
                 contentDescription = item.originalFilename,
@@ -467,27 +498,27 @@ private fun RemotePhotoTile(
 }
 
 @Composable
-private fun RemotePhotoPreviewDialog(
-    item: MediaItemDto,
+private fun RemoteMediaPagerDialog(
+    items: List<MediaItemDto>,
+    initialIndex: Int,
     repository: HomeLensRepository,
     categoryNames: List<String>,
     onDismiss: () -> Unit,
-    onDeleted: () -> Unit,
-    onMoved: (MediaItemDto) -> Unit,
+    onItemDeleted: (Int) -> Unit,
+    onItemMoved: (MediaItemDto) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var bitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
-    var loading by remember(item.id) { mutableStateOf(true) }
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
+        pageCount = { items.size },
+    )
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    val sizeMb = String.format(Locale.US, "%.2f MB", item.fileSize / (1024.0 * 1024.0))
 
-    LaunchedEffect(item.id) {
-        loading = true
-        bitmap = repository.fetchRemoteBitmap(item.id, maxDimensionPx = 1600)
-        loading = false
-    }
+    val safeIndex = pagerState.currentPage.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    val currentItem = items.getOrNull(safeIndex) ?: return
+    val sizeMb = String.format(Locale.US, "%.2f MB", currentItem.fileSize / (1024.0 * 1024.0))
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -509,30 +540,33 @@ private fun RemotePhotoPreviewDialog(
                         Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color.White)
                     }
                     Text(
-                        text = "${item.category} · ${item.year}",
+                        text = "${safeIndex + 1} / ${items.size} · ${currentItem.category} (${currentItem.year})",
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Spacer(modifier = Modifier.height(1.dp))
+                    Spacer(modifier = Modifier.size(48.dp))
                 }
 
-                Box(
+                HorizontalPager(
+                    state = pagerState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    when {
-                        loading -> CircularProgressIndicator()
-                        bitmap != null -> Image(
-                            bitmap = bitmap!!.asImageBitmap(),
-                            contentDescription = item.originalFilename,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
+                ) { pageIndex ->
+                    val pageItem = items[pageIndex]
+                    if (pageItem.mediaType == "video") {
+                        RemoteVideoPage(
+                            mediaId = pageItem.id,
+                            isCurrentPage = pageIndex == pagerState.currentPage,
+                            repository = repository,
                         )
-                        else -> Text("تعذر تحميل معاينة الصورة", color = Color.LightGray)
+                    } else {
+                        RemotePhotoPage(
+                            item = pageItem,
+                            repository = repository,
+                        )
                     }
                 }
 
@@ -543,7 +577,7 @@ private fun RemotePhotoPreviewDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "${item.storedPath}  ($sizeMb)",
+                        text = "${currentItem.storedPath}  ($sizeMb)",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -558,8 +592,8 @@ private fun RemotePhotoPreviewDialog(
                             modifier = Modifier.weight(1f),
                             onClick = { showMoveDialog = true },
                         ) {
-                            Icon(Icons.Default.DriveFileMove, contentDescription = null)
-                            Spacer(modifier = Modifier.padding(2.dp))
+                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null)
+                            Spacer(modifier = Modifier.size(4.dp))
                             Text("نقل لتصنيف")
                         }
                         OutlinedButton(
@@ -570,7 +604,7 @@ private fun RemotePhotoPreviewDialog(
                             onClick = { showDeleteConfirm = true },
                         ) {
                             Icon(Icons.Default.Delete, contentDescription = null)
-                            Spacer(modifier = Modifier.padding(2.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
                             Text("حذف من السيرفر")
                         }
                     }
@@ -582,14 +616,14 @@ private fun RemotePhotoPreviewDialog(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("حذف الصورة من السيرفر") },
-            text = { Text("هل تريد حذف «${item.originalFilename}» نهائياً من السيرفر؟") },
+            title = { Text("حذف الملف من السيرفر") },
+            text = { Text("هل تريد حذف «${currentItem.originalFilename}» نهائياً من السيرفر؟") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
                     scope.launch {
-                        repository.deleteServerMedia(item.id)
-                            .onSuccess { onDeleted() }
+                        repository.deleteServerMedia(currentItem.id)
+                            .onSuccess { onItemDeleted(currentItem.id) }
                             .onFailure { actionError = it.localizedMessage }
                     }
                 }) {
@@ -605,7 +639,7 @@ private fun RemotePhotoPreviewDialog(
     if (showMoveDialog) {
         AlertDialog(
             onDismissRequest = { showMoveDialog = false },
-            title = { Text("نقل الصورة إلى تصنيف") },
+            title = { Text("نقل الملف إلى تصنيف") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     categoryNames.forEach { catName ->
@@ -614,8 +648,8 @@ private fun RemotePhotoPreviewDialog(
                             onClick = {
                                 showMoveDialog = false
                                 scope.launch {
-                                    repository.moveServerMediaCategory(item.id, catName)
-                                        .onSuccess { onMoved(it) }
+                                    repository.moveServerMediaCategory(currentItem.id, catName)
+                                        .onSuccess { onItemMoved(it) }
                                         .onFailure { actionError = it.localizedMessage }
                                 }
                             },
@@ -629,5 +663,77 @@ private fun RemotePhotoPreviewDialog(
                 TextButton(onClick = { showMoveDialog = false }) { Text("إغلاق") }
             },
         )
+    }
+}
+
+@Composable
+private fun RemotePhotoPage(
+    item: MediaItemDto,
+    repository: HomeLensRepository,
+) {
+    var bitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
+    var loading by remember(item.id) { mutableStateOf(true) }
+
+    LaunchedEffect(item.id) {
+        loading = true
+        bitmap = repository.fetchRemoteBitmap(item.id, maxDimensionPx = 1600)
+        loading = false
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        when {
+            loading -> CircularProgressIndicator()
+            bitmap != null -> Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = item.originalFilename,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+            else -> Text("تعذر تحميل معاينة الصورة", color = Color.LightGray)
+        }
+    }
+}
+
+@Composable
+private fun RemoteVideoPage(
+    mediaId: Int,
+    isCurrentPage: Boolean,
+    repository: HomeLensRepository,
+) {
+    val context = LocalContext.current
+    var streamUrl by remember(mediaId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(mediaId) {
+        streamUrl = repository.buildMediaStreamUrl(mediaId)
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val url = streamUrl
+        if (url == null) {
+            CircularProgressIndicator()
+        } else if (!isCurrentPage) {
+            Icon(
+                imageVector = Icons.Default.PlayCircleOutline,
+                contentDescription = "فيديو",
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(64.dp),
+            )
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setVideoURI(Uri.parse(url))
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = false
+                            start()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }

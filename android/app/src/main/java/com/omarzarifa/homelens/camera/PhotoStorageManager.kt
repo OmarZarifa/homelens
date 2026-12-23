@@ -27,6 +27,11 @@ class PhotoStorageManager(private val context: Context) {
         return File(pendingDir(), "IMG_${stamp}.jpg")
     }
 
+    fun createVideoCaptureFile(): File {
+        val stamp = LocalDateTime.now().format(fileStampFormatter)
+        return File(pendingDir(), "VID_${stamp}.mp4")
+    }
+
     fun createFileProviderUri(file: File): Uri {
         val authority = "${context.packageName}.fileprovider"
         return FileProvider.getUriForFile(context, authority, file)

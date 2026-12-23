@@ -126,6 +126,9 @@ fun CameraScreen(
     var systemCaptureFile by remember { mutableStateOf<File?>(null) }
     var captureFeedback by remember { mutableStateOf<String?>(null) }
     var isCapturing by remember { mutableStateOf(false) }
+    var isVideoMode by remember { mutableStateOf(false) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
     var serverOnline by remember { mutableStateOf<Boolean?>(null) }
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_AUTO) }
@@ -142,16 +145,72 @@ fun CameraScreen(
     var exposureIndex by remember { mutableIntStateOf(0) }
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
-    fun handleCapturedFile(file: File) {
+    fun handleCapturedFile(file: File, mediaType: String = "photo") {
         scope.launch {
             runCatching {
-                repository.enqueueCapturedPhoto(file = file, category = prefs.selectedCategory)
+                repository.enqueueCapturedPhoto(
+                    file = file,
+                    category = prefs.selectedCategory,
+                    mediaType = mediaType,
+                )
                 UploadScheduler.enqueueImmediate(context, prefs.wifiOnly)
-                captureFeedback = "تم الحفظ المؤقت وجاري الرفع إلى «${prefs.selectedCategory}»"
+                val kind = if (mediaType == "video") "الفيديو" else "الصورة"
+                captureFeedback = "تم حفظ $kind مؤقتاً وجاري الرفع إلى «${prefs.selectedCategory}»"
             }.onFailure { err ->
-                captureFeedback = err.localizedMessage ?: "فشل تجهيز الصورة للرفع"
+                captureFeedback = err.localizedMessage ?: "فشل تجهيز الملف للرفع"
             }
             isCapturing = false
+        }
+    }
+
+    fun startRecordingInternal(withAudio: Boolean) {
+        val file = storageManager.createVideoCaptureFile()
+        cameraController.startVideoRecording(
+            outputFile = file,
+            withAudio = withAudio,
+            onStarted = {
+                isRecording = true
+                recordingSeconds = 0
+            },
+            onFinalized = { savedFile ->
+                isRecording = false
+                recordingSeconds = 0
+                handleCapturedFile(savedFile, mediaType = "video")
+            },
+            onError = { err ->
+                isRecording = false
+                recordingSeconds = 0
+                captureFeedback = err
+            },
+        )
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        startRecordingInternal(withAudio = granted)
+    }
+
+    fun toggleVideoRecording() {
+        if (isRecording) {
+            cameraController.stopVideoRecording()
+            return
+        }
+        val hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasAudio) {
+            startRecordingInternal(withAudio = true)
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            while (isRecording) {
+                delay(1_000)
+                recordingSeconds++
+            }
         }
     }
 
@@ -255,7 +314,7 @@ fun CameraScreen(
                 }
             }
 
-            LaunchedEffect(lensFacing, prefs.maximizeQuality, activeExtensionMode, aspectRatio) {
+            LaunchedEffect(lensFacing, prefs.maximizeQuality, activeExtensionMode, aspectRatio, isVideoMode) {
                 runCatching {
                     capabilities = cameraController.bindCamera(
                         lifecycleOwner = lifecycleOwner,
@@ -263,6 +322,7 @@ fun CameraScreen(
                         lensFacing = lensFacing,
                         flashMode = flashMode,
                         maximizeQuality = prefs.maximizeQuality,
+                        isVideoMode = isVideoMode,
                         requestedExtensionMode = activeExtensionMode,
                         aspectRatio = aspectRatio,
                     )
@@ -661,7 +721,57 @@ fun CameraScreen(
             }
 
             if (!prefs.useSystemCamera) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                if (isRecording) {
+                    val mins = recordingSeconds / 60
+                    val secs = recordingSeconds % 60
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFDC2626),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        Text(
+                            text = String.format(java.util.Locale.US, "● %02d:%02d", mins, secs),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (!isVideoMode) Color.White else Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier.clickable { isVideoMode = false },
+                        ) {
+                            Text(
+                                text = "صورة",
+                                color = if (!isVideoMode) Color.Black else Color.White,
+                                fontWeight = if (!isVideoMode) FontWeight.Bold else FontWeight.Normal,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isVideoMode) Color(0xFFDC2626) else Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier.clickable { isVideoMode = true },
+                        ) {
+                            Text(
+                                text = "فيديو",
+                                color = Color.White,
+                                fontWeight = if (isVideoMode) FontWeight.Bold else FontWeight.Normal,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -673,12 +783,25 @@ fun CameraScreen(
                             .size(76.dp)
                             .clip(CircleShape)
                             .border(4.dp, Color.White, CircleShape)
-                            .padding(6.dp)
-                            .clip(CircleShape)
-                            .background(if (isCapturing) Color.Gray else Color.White)
-                            .clickable(enabled = !isCapturing) { triggerCapture() }
+                            .padding(if (isRecording) 18.dp else 6.dp)
+                            .clip(if (isRecording) RoundedCornerShape(10.dp) else CircleShape)
+                            .background(
+                                when {
+                                    isVideoMode -> Color(0xFFEF4444)
+                                    isCapturing -> Color.Gray
+                                    else -> Color.White
+                                }
+                            )
+                            .clickable(enabled = !isCapturing || isVideoMode) {
+                                if (isVideoMode) {
+                                    toggleVideoRecording()
+                                } else {
+                                    triggerCapture()
+                                }
+                            }
                     )
                     IconButton(
+                        enabled = !isRecording,
                         onClick = {
                             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
                                 CameraSelector.LENS_FACING_FRONT

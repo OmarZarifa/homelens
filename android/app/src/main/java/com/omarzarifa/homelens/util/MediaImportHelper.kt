@@ -47,11 +47,20 @@ object MediaImportHelper {
             }.getOrDefault(false)
 
             if (copiedOk) {
+                val mime = context.contentResolver.getType(uri).orEmpty()
+                val lowerName = safeName.lowercase()
+                val isVideo = mime.startsWith("video/") ||
+                    lowerName.endsWith(".mp4") ||
+                    lowerName.endsWith(".mov") ||
+                    lowerName.endsWith(".mkv") ||
+                    lowerName.endsWith(".webm") ||
+                    lowerName.endsWith(".3gp")
                 val capturedIso = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
                 repository.enqueueCapturedPhoto(
                     file = targetCopy,
                     category = targetCategory,
                     capturedAtIso = capturedIso,
+                    mediaType = if (isVideo) "video" else "photo",
                 )
                 enqueuedCount++
             } else {

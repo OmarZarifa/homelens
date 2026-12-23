@@ -212,14 +212,15 @@ class HomeLensRepository(context: Context) {
         file: File,
         category: String,
         capturedAtIso: String = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+        mediaType: String = "photo",
     ): PendingUploadEntity = withContext(Dispatchers.IO) {
-        require(file.isFile && file.length() > 0L) { "Captured photo file is missing or empty" }
+        require(file.isFile && file.length() > 0L) { "Captured media file is missing or empty" }
         val sha256 = FileHashUtil.sha256Hex(file)
         val entity = PendingUploadEntity(
             localPath = file.absolutePath,
             originalFilename = file.name,
             category = category.ifBlank { "عام" },
-            mediaType = "photo",
+            mediaType = mediaType,
             sha256 = sha256,
             fileSize = file.length(),
             capturedAtIso = capturedAtIso,
@@ -262,7 +263,12 @@ class HomeLensRepository(context: Context) {
                 "webp" -> "image/webp"
                 "heic", "heif" -> "image/heif"
                 "dng" -> "image/x-adobe-dng"
-                else -> "image/jpeg"
+                "mp4" -> "video/mp4"
+                "mov" -> "video/quicktime"
+                "mkv" -> "video/x-matroska"
+                "webm" -> "video/webm"
+                "3gp" -> "video/3gpp"
+                else -> if (item.mediaType == "video") "video/mp4" else "image/jpeg"
             }
 
             // Stream file directly from disk to HTTP multipart body without loading into RAM.
@@ -305,6 +311,14 @@ class HomeLensRepository(context: Context) {
             uploadDao.markFailed(item.id, msg)
             UploadOutcome.RetryableError(msg)
         }
+    }
+
+    suspend fun buildMediaStreamUrl(mediaId: Int): String? = withContext(Dispatchers.IO) {
+        val session = preferences.getSession()
+        if (!session.isLoggedIn) return@withContext null
+        val base = PreferencesManager.normalizeBaseUrl(session.serverUrl)
+        val encodedToken = java.net.URLEncoder.encode(session.authToken, "UTF-8")
+        "${base}api/v1/media/$mediaId/file?token=$encodedToken"
     }
 
     suspend fun listServerYears(): Result<List<Int>> = withContext(Dispatchers.IO) {
