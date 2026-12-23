@@ -21,8 +21,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileMove
@@ -77,6 +80,7 @@ fun GalleryScreen(repository: HomeLensRepository) {
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<MediaItemDto?>(null) }
+    var deleteTarget by remember { mutableStateOf<MediaItemDto?>(null) }
 
     fun refresh() {
         scope.launch {
@@ -201,11 +205,44 @@ fun GalleryScreen(repository: HomeLensRepository) {
                             repository = repository,
                             thumbCache = thumbCache,
                             onClick = { previewItem = item },
+                            onRequestDelete = { deleteTarget = item },
                         )
                     }
                 }
             }
         }
+    }
+
+    deleteTarget?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("حذف الصورة من السيرفر") },
+            text = { Text("هل تريد حذف «${item.originalFilename}» نهائياً من السيرفر؟") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTarget = null
+                    scope.launch {
+                        repository.deleteServerMedia(item.id)
+                            .onSuccess {
+                                thumbCache.remove(item.id)
+                                refresh()
+                            }
+                            .onFailure { err ->
+                                errorMessage = if (err.message?.contains("405") == true) {
+                                    "حدّث مجلد السيرفر (server/app) على الكمبيوتر لتفعيل الحذف من التطبيق."
+                                } else {
+                                    err.localizedMessage ?: "فشل حذف الصورة"
+                                }
+                            }
+                    }
+                }) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("إلغاء") }
+            },
+        )
     }
 
     previewItem?.let { item ->
@@ -233,15 +270,20 @@ private fun RemotePhotoTile(
     repository: HomeLensRepository,
     thumbCache: LruCache<Int, Bitmap>,
     onClick: () -> Unit,
+    onRequestDelete: () -> Unit,
 ) {
     var bitmap by remember(item.id) { mutableStateOf(thumbCache.get(item.id)) }
+    var failedToLoad by remember(item.id) { mutableStateOf(false) }
 
     LaunchedEffect(item.id) {
         if (bitmap == null) {
+            failedToLoad = false
             val loaded = repository.fetchRemoteBitmap(item.id, maxDimensionPx = 420)
             if (loaded != null) {
                 thumbCache.put(item.id, loaded)
                 bitmap = loaded
+            } else {
+                failedToLoad = true
             }
         }
     }
@@ -255,15 +297,51 @@ private fun RemotePhotoTile(
         contentAlignment = Alignment.Center,
     ) {
         val current = bitmap
-        if (current != null) {
-            Image(
+        when {
+            current != null -> Image(
                 bitmap = current.asImageBitmap(),
                 contentDescription = item.originalFilename,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else {
-            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(22.dp))
+            failedToLoad -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.BrokenImage,
+                    contentDescription = "الملف غير موجود",
+                    tint = Color(0xFF94A3B8),
+                    modifier = Modifier.size(28.dp),
+                )
+                Text(
+                    text = "محذوفة",
+                    color = Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            else -> CircularProgressIndicator(
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable { onRequestDelete() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Delete,
+                contentDescription = "حذف من السيرفر",
+                tint = Color(0xFFFCA5A5),
+                modifier = Modifier.size(16.dp),
+            )
         }
 
         Surface(

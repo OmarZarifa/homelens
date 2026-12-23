@@ -273,8 +273,10 @@ fun CameraScreen(
                     )
                     currentZoom = cameraController.getCurrentZoomRatio()
                     exposureIndex = 0
-                }.onFailure {
-                    captureFeedback = "تعذر تشغيل الكاميرا: ${it.localizedMessage}"
+                }.onFailure { err ->
+                    if (err !is kotlinx.coroutines.CancellationException) {
+                        captureFeedback = "تعذر تشغيل الكاميرا: ${err.localizedMessage}"
+                    }
                 }
             }
 
