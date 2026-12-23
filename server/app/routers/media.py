@@ -152,6 +152,7 @@ def list_media(
     offset: int = Query(0, ge=0),
     current_user: dict[str, Any] = Depends(get_current_user),
     db: Database = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
 ) -> list[MediaItemOut]:
     clauses = ["user_id = ?"]
     params: list[Any] = [current_user["id"]]
@@ -177,7 +178,19 @@ def list_media(
     """
     with db.session() as conn:
         rows = conn.execute(query, params).fetchall()
-    return [MediaItemOut(**dict(r)) for r in rows]
+        base = settings.storage_dir.resolve()
+        valid_items: list[MediaItemOut] = []
+        stale_ids: list[int] = []
+        for r in rows:
+            disk_path = (base / str(r["stored_path"])).resolve()
+            if base in disk_path.parents and disk_path.is_file():
+                valid_items.append(MediaItemOut(**dict(r)))
+            else:
+                stale_ids.append(int(r["id"]))
+        if stale_ids:
+            placeholders = ",".join("?" for _ in stale_ids)
+            conn.execute(f"DELETE FROM media_items WHERE id IN ({placeholders})", stale_ids)
+    return valid_items
 
 
 @router.get("/years", response_model=list[int])

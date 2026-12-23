@@ -179,3 +179,28 @@ def test_move_category_and_delete_media(
     assert not new_path.exists()
     assert client.get("/api/v1/media", headers=omar_headers).json() == []
 
+
+def test_manually_deleted_disk_file_is_pruned_from_list(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    headers = register_and_headers(client, "omar")
+    photo = b"manual-delete-test-bytes"
+    upload = client.post(
+        "/api/v1/media/upload",
+        headers=headers,
+        files={"file": ("manual.jpg", photo, "image/jpeg")},
+        data={
+            "client_sha256": _sha256(photo),
+            "category": "عام",
+            "captured_at": "2026-12-23T15:00:00Z",
+        },
+    )
+    assert upload.status_code == 201
+    stored_file = tmp_path / "storage" / upload.json()["stored_path"]
+    assert stored_file.is_file()
+
+    # Simulate user deleting the file directly in Windows File Explorer
+    stored_file.unlink()
+    assert client.get("/api/v1/media", headers=headers).json() == []
+
