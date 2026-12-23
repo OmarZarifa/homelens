@@ -1,10 +1,15 @@
 package com.omarzarifa.homelens.camera
 
 import android.content.Context
+import android.util.Range
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
@@ -16,11 +21,27 @@ import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.guava.await
 import java.io.File
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+
+data class CameraModeOption(
+    val extensionMode: Int,
+    val label: String,
+)
+
+data class CameraCapabilities(
+    val minZoomRatio: Float = 1f,
+    val maxZoomRatio: Float = 1f,
+    val exposureRange: Range<Int> = Range(0, 0),
+    val exposureStep: Float = 0f,
+    val availableModes: List<CameraModeOption> = listOf(CameraModeOption(ExtensionMode.NONE, "عادي")),
+)
 
 class CameraXCaptureController(
     private val context: Context,
 ) {
     private var imageCapture: ImageCapture? = null
+    private var camera: Camera? = null
+    private var cachedPreviewView: PreviewView? = null
     private val mainExecutor: Executor = ContextCompat.getMainExecutor(context)
 
     suspend fun bindCamera(
@@ -29,29 +50,64 @@ class CameraXCaptureController(
         lensFacing: Int,
         flashMode: Int,
         maximizeQuality: Boolean,
-    ): Boolean {
+        requestedExtensionMode: Int = ExtensionMode.AUTO,
+        aspectRatio: Int = AspectRatio.RATIO_4_3,
+    ): CameraCapabilities {
+        cachedPreviewView = previewView
         val cameraProvider = ProcessCameraProvider.getInstance(context).await()
         val baseSelector = CameraSelector.Builder()
             .requireLensFacing(lensFacing)
             .build()
 
-        // Use OEM camera extensions (Auto/HDR) when the device supports them for native-grade quality.
-        val effectiveSelector = runCatching {
-            val extensionsManager = ExtensionsManager.getInstanceAsync(context, cameraProvider).await()
-            when {
-                extensionsManager.isExtensionAvailable(baseSelector, ExtensionMode.AUTO) ->
-                    extensionsManager.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.AUTO)
-                extensionsManager.isExtensionAvailable(baseSelector, ExtensionMode.HDR) ->
-                    extensionsManager.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.HDR)
-                else -> baseSelector
-            }
-        }.getOrDefault(baseSelector)
+        val extensionsManager = runCatching {
+            ExtensionsManager.getInstanceAsync(context, cameraProvider).await()
+        }.getOrNull()
+
+        val modeCandidates = listOf(
+            CameraModeOption(ExtensionMode.NONE, "عادي"),
+            CameraModeOption(ExtensionMode.AUTO, "تلقائي"),
+            CameraModeOption(ExtensionMode.HDR, "HDR"),
+            CameraModeOption(ExtensionMode.NIGHT, "ليلي"),
+            CameraModeOption(ExtensionMode.BOKEH, "بورتريه"),
+        )
+
+        val availableModes = modeCandidates.filter { opt ->
+            opt.extensionMode == ExtensionMode.NONE ||
+                (extensionsManager?.isExtensionAvailable(baseSelector, opt.extensionMode) == true)
+        }
+
+        val activeMode = if (availableModes.any { it.extensionMode == requestedExtensionMode }) {
+            requestedExtensionMode
+        } else {
+            availableModes.firstOrNull { it.extensionMode == ExtensionMode.AUTO }?.extensionMode
+                ?: ExtensionMode.NONE
+        }
+
+        val effectiveSelector = if (activeMode != ExtensionMode.NONE && extensionsManager != null) {
+            runCatching {
+                extensionsManager.getExtensionEnabledCameraSelector(baseSelector, activeMode)
+            }.getOrDefault(baseSelector)
+        } else {
+            baseSelector
+        }
+
+        val aspectStrategy = if (aspectRatio == AspectRatio.RATIO_16_9) {
+            AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+        } else {
+            AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+        }
 
         val preview = Preview.Builder()
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(aspectStrategy)
+                    .build()
+            )
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
 
-        val resolutionSelector = ResolutionSelector.Builder()
+        val captureResolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(aspectStrategy)
             .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
             .build()
 
@@ -65,17 +121,71 @@ class CameraXCaptureController(
             .setCaptureMode(captureMode)
             .setJpegQuality(100)
             .setFlashMode(flashMode)
-            .setResolutionSelector(resolutionSelector)
+            .setResolutionSelector(captureResolutionSelector)
             .build()
 
         cameraProvider.unbindAll()
-        cameraProvider.bindToLifecycle(lifecycleOwner, effectiveSelector, preview, capture)
+        val boundCamera = cameraProvider.bindToLifecycle(lifecycleOwner, effectiveSelector, preview, capture)
+        camera = boundCamera
         imageCapture = capture
-        return effectiveSelector != baseSelector
+
+        val zoomState = boundCamera.cameraInfo.zoomState.value
+        val exposureState = boundCamera.cameraInfo.exposureState
+
+        return CameraCapabilities(
+            minZoomRatio = zoomState?.minZoomRatio ?: 1f,
+            maxZoomRatio = zoomState?.maxZoomRatio ?: 1f,
+            exposureRange = if (exposureState.isExposureCompensationSupported) {
+                exposureState.exposureCompensationRange
+            } else {
+                Range(0, 0)
+            },
+            exposureStep = if (exposureState.isExposureCompensationSupported) {
+                exposureState.exposureCompensationStep.toFloat()
+            } else {
+                0f
+            },
+            availableModes = availableModes,
+        )
     }
 
     fun updateFlashMode(flashMode: Int) {
         imageCapture?.flashMode = flashMode
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        val cam = camera ?: return
+        val zoomState = cam.cameraInfo.zoomState.value ?: return
+        val clamped = ratio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+        cam.cameraControl.setZoomRatio(clamped)
+    }
+
+    fun getCurrentZoomRatio(): Float {
+        return camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+    }
+
+    fun setExposureIndex(index: Int) {
+        val cam = camera ?: return
+        val state = cam.cameraInfo.exposureState
+        if (!state.isExposureCompensationSupported) return
+        val clamped = index.coerceIn(
+            state.exposureCompensationRange.lower,
+            state.exposureCompensationRange.upper,
+        )
+        cam.cameraControl.setExposureCompensationIndex(clamped)
+    }
+
+    fun focusAt(x: Float, y: Float) {
+        val cam = camera ?: return
+        val view = cachedPreviewView ?: return
+        val point = view.meteringPointFactory.createPoint(x, y)
+        val action = FocusMeteringAction.Builder(
+            point,
+            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+        )
+            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+            .build()
+        cam.cameraControl.startFocusAndMetering(action)
     }
 
     fun takePhoto(
