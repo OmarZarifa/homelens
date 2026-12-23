@@ -74,6 +74,11 @@ dependencies {
     implementation("androidx.camera:camera-extensions:$cameraXVersion")
     implementation("androidx.camera:camera-video:$cameraXVersion")
 
+    // Media3 ExoPlayer for reliable online video streaming
+    val media3Version = "1.4.1"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+
     // Room local queue database
     val roomVersion = "2.6.1"
     implementation("androidx.room:room-runtime:$roomVersion")

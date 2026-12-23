@@ -1,10 +1,9 @@
 package com.omarzarifa.homelens.ui.gallery
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.LruCache
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -52,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +73,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.omarzarifa.homelens.data.local.AppPreferences
 import com.omarzarifa.homelens.data.remote.MediaItemDto
 import com.omarzarifa.homelens.data.repository.HomeLensRepository
@@ -702,38 +708,125 @@ private fun RemoteVideoPage(
 ) {
     val context = LocalContext.current
     var streamUrl by remember(mediaId) { mutableStateOf<String?>(null) }
+    var isBuffering by remember(mediaId) { mutableStateOf(true) }
+    var playbackError by remember(mediaId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(mediaId) {
+        playbackError = null
         streamUrl = repository.buildMediaStreamUrl(mediaId)
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val url = streamUrl
-        if (url == null) {
-            CircularProgressIndicator()
-        } else if (!isCurrentPage) {
-            Icon(
+        when {
+            url == null -> CircularProgressIndicator()
+            !isCurrentPage -> Icon(
                 imageVector = Icons.Default.PlayCircleOutline,
                 contentDescription = "فيديو",
                 tint = Color.White.copy(alpha = 0.7f),
                 modifier = Modifier.size(64.dp),
             )
-        } else {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        val controller = MediaController(ctx)
-                        controller.setAnchorView(this)
-                        setMediaController(controller)
-                        setVideoURI(Uri.parse(url))
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = false
-                            start()
+            else -> {
+                val exoPlayer = remember(url) {
+                    ExoPlayer.Builder(context).build().apply {
+                        setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+                        playWhenReady = true
+                        prepare()
+                    }
+                }
+
+                DisposableEffect(exoPlayer) {
+                    val listener = object : Player.Listener {
+                        override fun onPlaybackStateChanged(state: Int) {
+                            isBuffering = state == Player.STATE_BUFFERING
+                        }
+
+                        override fun onPlayerError(error: PlaybackException) {
+                            isBuffering = false
+                            playbackError = error.localizedMessage ?: "تعذر تشغيل الفيديو"
                         }
                     }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    exoPlayer.addListener(listener)
+                    onDispose {
+                        exoPlayer.removeListener(listener)
+                        exoPlayer.release()
+                    }
+                }
+
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = true
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        }
+                    },
+                    update = { view ->
+                        view.player = exoPlayer
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                if (isBuffering && playbackError == null) {
+                    CircularProgressIndicator()
+                }
+
+                playbackError?.let { err ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                            .padding(16.dp),
+                    ) {
+                        Text(
+                            text = "تعذر تشغيل الفيديو داخل التطبيق: $err",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedButton(onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(url), "video/*")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            }
+                        }) {
+                            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("فتح بمشغّل آخر")
+                        }
+                    }
+                }
+
+                if (playbackError == null) {
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(url), "video/*")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = "فتح بمشغّل خارجي",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
